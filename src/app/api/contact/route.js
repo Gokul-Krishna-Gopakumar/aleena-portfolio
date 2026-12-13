@@ -1,28 +1,27 @@
 import { Resend } from "resend";
+import { Ratelimit } from "@upstash/ratelimit";
+import { Redis } from "@upstash/redis";
 
 const resend = new Resend(process.env.RESEND_API_KEY);
-
-const submissions = new Map();
-
-function isRateLimited(ip) {
-  const now = Date.now();
-  const windowMs = 60 * 1000; //= 1 minute
-  const maxReq = 3;
-
-  const record = submissions.get(ip) || { count: 0, start: now };
-
-  if (now - record.start > windowMs) {
-    submissions.set(ip, { count: 1, start: now });
-    return false;
-  }
-
-  record.count += 1;
-  submissions.set(ip, record);
-  return record.count > maxReq;
-}
+const ratelimit = new Ratelimit({
+  redis: Redis.fromEnv(),
+  limiter: Ratelimit.slidingWindow(3, "60 s"),
+  prefix: "contact-form",
+});
 
 export async function POST(request) {
   try {
+    const forwarded = request.headers.get("x-forwarded-for") || "unknown";
+    const ip = forwarded.split(",")[0].trim();
+
+    const { success } = await ratelimit.limit(ip);
+    if (!success) {
+      return Response.json(
+        { error: "Too many requests. Please try again later." },
+        { status: 429 },
+      );
+    }
+
     const body = await request.json();
     const { name, email, message, company } = body;
 
@@ -47,14 +46,6 @@ export async function POST(request) {
 
     if (!emailRegex.test(email)) {
       return Response.json({ error: "Invalid email address" }, { status: 400 });
-    }
-
-    const ip = request.headers.get("x-forwarded-for") || "unknown";
-    if (isRateLimited(ip)) {
-      return Response.json(
-        { error: "Too many requests. Please try again later." },
-        { status: 429 },
-      );
     }
 
     //send email
