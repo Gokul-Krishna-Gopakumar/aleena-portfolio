@@ -45,6 +45,8 @@ const securityHeaders = [
 
 const nextConfig = {
   /* config options here */
+  poweredByHeader: false,
+
   async headers() {
     return [{ source: "/(.*)", headers: securityHeaders }];
   },
